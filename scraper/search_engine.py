@@ -20,7 +20,7 @@ from scraper.config import (
     MAX_CAPTCHA_ATTEMPTS,
     REPORT_TYPE_RADIO_IDS,
 )
-from scraper.captcha import solve_captcha
+from scraper.captcha import solve_captcha, wait_for_search_outcome
 from scraper.table_utils import find_judgments_table
 from scraper.text_utils import sanitize_filename_part, case_identity
 from scraper.date_utils import split_date_range
@@ -473,7 +473,7 @@ class SearchEngine:
                 page.locator("#generate").click()
 
                 results = page.locator("#dynamic-content-year")
-                results.wait_for(state="visible", timeout=0)
+                wait_for_search_outcome(page)
                 page.wait_for_timeout(2000)
 
                 if find_judgments_table(results) is not None:

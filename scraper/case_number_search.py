@@ -24,7 +24,7 @@ from scraper.config import (
     CASE_NUMBER_SEARCH_URL,
     MAX_CAPTCHA_ATTEMPTS,
 )
-from scraper.captcha import solve_captcha
+from scraper.captcha import solve_captcha, wait_for_search_outcome
 from scraper.text_utils import sanitize_filename_part, clean_text
 from scraper.case_extraction import (
     extract_case_information_text,
@@ -80,14 +80,30 @@ class CaseNumberSearchEngine:
 
         self.log("Starting the browser (the first launch can take a few seconds)...")
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=self.headless, args=["--start-maximized"], timeout=60000)
+            browser = p.chromium.launch(
+                headless=self.headless,
+                args=["--start-maximized", "--disable-blink-features=AutomationControlled"],
+                timeout=60000,
+            )
             self.log("Browser started.")
-            context = browser.new_context(no_viewport=True)
+            # Default headless Chromium announces itself as "HeadlessChrome".
+            context = browser.new_context(
+                no_viewport=True,
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            )
+            context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
             page = context.new_page()
 
             try:
                 self.log("Opening Karnataka Judiciary website (Quick Search by Case No.)...")
-                page.goto(CASE_NUMBER_SEARCH_URL, wait_until="domcontentloaded", timeout=60000)  # 60 seconds, stop waiting for network to idle
+                response = page.goto(CASE_NUMBER_SEARCH_URL, wait_until="domcontentloaded", timeout=60000)
+                try:
+                    page.locator("#db_bench").wait_for(timeout=30000)
+                except Exception:
+                    status = response.status if response else "unknown"
+                    self.log(f"Search form missing. HTTP {status}, title: {page.title()!r}, URL: {page.url}")
+                    self.log("Page text: " + clean_text(page.content())[:300])
+                    raise
 
                 self.log(f"Selecting {bench_name}...")
                 page.locator("#db_bench").select_option(bench_value)
@@ -279,7 +295,7 @@ class CaseNumberSearchEngine:
 
             try:
                 results = page.locator("#dynamic-content-year")
-                results.wait_for(state="visible", timeout=0)
+                wait_for_search_outcome(page)
                 page.wait_for_timeout(2000)
                 self.log("Search successful.")
                 return True, results
